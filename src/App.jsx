@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../supbaseClient";
 import ChatApp from "./ChatApp";
+import TrustRewardsHub from "./TrustRewardsHub";
 import "./chat.css";
 
 const drops = Array.from({ length: 16 }, (_, i) => ({
@@ -12,6 +13,7 @@ const drops = Array.from({ length: 16 }, (_, i) => ({
 
 export default function App() {
   const [session, setSession] = useState(undefined); // undefined = still loading
+  const [view, setView] = useState("chat");
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => setSession(session));
@@ -39,5 +41,72 @@ export default function App() {
       </div>
     );
   }
-  return <ChatApp session={session} onSignOut={signOut} />;
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#f9fafb" }}>
+      <nav
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding: "10px 16px",
+          background: "#111827",
+          color: "#fff",
+        }}
+      >
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            onClick={() => setView("chat")}
+            style={{
+              padding: "6px 14px",
+              cursor: "pointer",
+              background: view === "chat" ? "#b91c1c" : "#374151",
+              color: "#fff",
+              border: "none",
+              borderRadius: 6,
+              fontWeight: 600,
+            }}
+          >
+            Chat
+          </button>
+          <button
+            onClick={() => setView("trust")}
+            style={{
+              padding: "6px 14px",
+              cursor: "pointer",
+              background: view === "trust" ? "#b91c1c" : "#374151",
+              color: "#fff",
+              border: "none",
+              borderRadius: 6,
+              fontWeight: 600,
+            }}
+          >
+            Trust, Rewards &amp; Notifications
+          </button>
+        </div>
+
+        <button
+          onClick={signOut}
+          style={{
+            padding: "6px 12px",
+            cursor: "pointer",
+            background: "transparent",
+            color: "#e5e7eb",
+            border: "1px solid #4b5563",
+            borderRadius: 6,
+            fontSize: 13,
+          }}
+        >
+          Sign out
+        </button>
+      </nav>
+
+      {view === "chat" ? (
+        <ChatApp session={session} onSignOut={signOut} />
+      ) : (
+        <TrustRewardsHub />
+      )}
+    </div>
+  );
 }
