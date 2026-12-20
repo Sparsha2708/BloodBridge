@@ -2,6 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "../supbaseClient";
 import ChatApp from "./ChatApp";
 import { calculateRemainingRequirement } from "./services/hospitalService.js";
+import DonorTransportPanel from "./components/DonorTransportPanel.jsx";
+import RecipientTransportPanel from "./components/RecipientTransportPanel.jsx";
+import {
+  APPROVAL_STATUSES,
+  fetchRateCards,
+  fetchTransportRequestsForUser,
+  formatCurrency,
+} from "./services/transportService.js";
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
 const bgLabel = (g) => (g || "?").replace("-", "\u2212");
@@ -35,6 +43,10 @@ export default function UserPortal({
 
   const [selectedReq, setSelectedReq] = useState(null);
   const [reqDonors, setReqDonors] = useState([]);
+  const [rateCards, setRateCards] = useState([]);
+  const [rateCardsError, setRateCardsError] = useState("");
+  const [transportRequests, setTransportRequests] = useState([]);
+  const [transportModalReq, setTransportModalReq] = useState(null);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState("");
   const [schemaNotice, setSchemaNotice] = useState("");
@@ -174,6 +186,22 @@ export default function UserPortal({
       setMyVerifications(ownVerifs || []);
     }
 
+    // 8. Transport rate cards & transport coordination requests
+    try {
+      const cards = await fetchRateCards();
+      setRateCards(cards);
+      setRateCardsError("");
+    } catch (rcErr) {
+      setRateCardsError(rcErr.message || "Rate cards table not initialized.");
+    }
+
+    try {
+      const trs = await fetchTransportRequestsForUser(me);
+      setTransportRequests(trs);
+    } catch {
+      // transport_requests table may not exist yet if transport_schema.sql hasn't been run
+    }
+
     setSchemaNotice(
       missingSchema
         ? "Some coordination or verification tables are not yet initialized in Supabase. Run supabase/unified_schema.sql in your SQL Editor to enable all sub-features."
@@ -203,6 +231,11 @@ export default function UserPortal({
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "conversations" },
+        loadAll
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "transport_requests" },
         loadAll
       )
       .subscribe();
@@ -459,6 +492,20 @@ export default function UserPortal({
     (v) => v.outcome_status === "DONATED"
   ).length;
 
+  const myDonorTransportByReq = new Map(
+    transportRequests
+      .filter((t) => t.donor_id === me)
+      .map((t) => [t.blood_request_id, t])
+  );
+
+  const pendingRecipientFares = transportRequests.filter(
+    (t) =>
+      t.recipient_id === me &&
+      t.transport_option === "cab" &&
+      (t.approval_status === APPROVAL_STATUSES.PENDING ||
+        t.approval_status === APPROVAL_STATUSES.CLARIFICATION_REQUESTED)
+  );
+
   return (
     <div className="bb-shell">
       {/* Desktop Sidebar */}
@@ -558,6 +605,41 @@ export default function UserPortal({
             <div className="bb-wrap">
               {schemaNotice && <div className="bb-msg-warn">{schemaNotice}</div>}
               {banner && <div className="bb-msg-ok">{banner}</div>}
+              {pendingRecipientFares.length > 0 && (
+                <div className="bb-tr-notif-banner">
+                  <div>
+                    <strong>
+                      {pendingRecipientFares.length} Cab Fare Quote
+                      {pendingRecipientFares.length > 1 ? "s" : ""} Awaiting
+                      Your Approval
+                    </strong>
+                    <div className="bb-mu">
+                      {pendingRecipientFares[0].donor?.full_name || "A donor"}{" "}
+                      submitted{" "}
+                      <b>
+                        {formatCurrency(pendingRecipientFares[0].submitted_fare)}
+                      </b>{" "}
+                      ({pendingRecipientFares[0].provider?.toUpperCase()}) for{" "}
+                      {pendingRecipientFares[0].destination}.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="rd-btn sm"
+                    onClick={() => {
+                      const reqObj = myRequests.find(
+                        (r) => r.id === pendingRecipientFares[0].blood_request_id
+                      );
+                      if (reqObj) {
+                        setView("dashboard");
+                        loadRequestDonors(reqObj);
+                      }
+                    }}
+                  >
+                    Review Fare
+                  </button>
+                </div>
+              )}
 
               {/* VIEW 1: DASHBOARDS */}
               {view === "dashboard" && !selectedReq && (
@@ -700,7 +782,16 @@ export default function UserPortal({
                                   className="rd-btn sm"
                                   onClick={() => loadRequestDonors(r)}
                                 >
-                                  Manage / Add Donors
+                                  Manage Donors &amp; Transport
+                                  {transportRequests.some(
+                                    (t) =>
+                                      t.blood_request_id === r.id &&
+                                      t.recipient_id === me &&
+                                      t.approval_status ===
+                                        APPROVAL_STATUSES.PENDING
+                                  )
+                                    ? " • Fare Pending"
+                                    : ""}
                                 </button>
                                 <button
                                   className="bb-btn-ghost"
@@ -783,6 +874,25 @@ export default function UserPortal({
                                 </div>
                               )}
 
+                              {myDonorTransportByReq.get(r.id) && (
+                                <div className="bb-note">
+                                  Transport:{" "}
+                                  <b>
+                                    {
+                                      myDonorTransportByReq.get(r.id)
+                                        .transport_status
+                                    }
+                                  </b>
+                                  {myDonorTransportByReq.get(r.id)
+                                    .submitted_fare
+                                    ? ` • Fare: ${formatCurrency(
+                                        myDonorTransportByReq.get(r.id)
+                                          .submitted_fare
+                                      )}`
+                                    : ""}
+                                </div>
+                              )}
+
                               <div
                                 className="bb-actions"
                                 style={{ marginTop: "14px" }}
@@ -817,12 +927,22 @@ export default function UserPortal({
                                 {(status === "accepted" ||
                                   status === "approved" ||
                                   convoId) && (
-                                  <button
-                                    className="bb-btn-ghost"
-                                    onClick={() => openChatThread(convoId)}
-                                  >
-                                    Open Chat
-                                  </button>
+                                  <>
+                                    <button
+                                      className="rd-btn sm"
+                                      onClick={() => setTransportModalReq(r)}
+                                    >
+                                      {myDonorTransportByReq.get(r.id)
+                                        ? "Manage Transport"
+                                        : "Arrange Transport"}
+                                    </button>
+                                    <button
+                                      className="bb-btn-ghost"
+                                      onClick={() => openChatThread(convoId)}
+                                    >
+                                      Open Chat
+                                    </button>
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -873,6 +993,20 @@ export default function UserPortal({
                       </span>
                     </div>
                   </div>
+
+                  <RecipientTransportPanel
+                    transportItems={transportRequests.filter(
+                      (t) =>
+                        t.blood_request_id === selectedReq.id &&
+                        t.recipient_id === me
+                    )}
+                    onUpdated={loadAll}
+                    onOpenChat={(item) => {
+                      const cId =
+                        myConversations[`${selectedReq.id}_${item.donor_id}`];
+                      openChatThread(cId || null);
+                    }}
+                  />
 
                   <div className="bb-card">
                     <h3>Coordinated Donors ({reqDonors.length})</h3>
@@ -1391,6 +1525,34 @@ export default function UserPortal({
         </button>
         <button onClick={onSignOut}>Exit</button>
       </nav>
+
+      {/* Donor Transport Coordination Modal */}
+      {transportModalReq && (
+        <div
+          className="bb-tr-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bb-tr-modal-dialog">
+            <DonorTransportPanel
+              bloodRequest={transportModalReq}
+              profile={profile}
+              transportRecord={
+                myDonorTransportByReq.get(transportModalReq.id) || null
+              }
+              rateCards={rateCards}
+              rateCardsError={rateCardsError}
+              onUpdated={loadAll}
+              onOpenChat={() => {
+                const cId = myConversations[transportModalReq.id];
+                setTransportModalReq(null);
+                openChatThread(cId || null);
+              }}
+              onClose={() => setTransportModalReq(null)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
