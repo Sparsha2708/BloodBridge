@@ -3,6 +3,7 @@ import { supabase } from "../supbaseClient.js";
 import AuthPortal from "./AuthPortal.jsx";
 import UserPortal from "./UserPortal.jsx";
 import ChatApp from "./ChatApp.jsx";
+import TrustRewardsHub from "./TrustRewardsHub.jsx";
 import HospitalDashboard from "./components/HospitalDashboard.jsx";
 import HospitalGuard from "./components/HospitalGuard.jsx";
 import ConfirmArrivalModal from "./components/ConfirmArrivalModal.jsx";
@@ -127,7 +128,7 @@ export default function App() {
   const [profile, setProfile] = useState(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
 
-  // 'user' = Patient/Donor/Chat Portal | 'hospital' = Hospital Dashboard | 'hospital-chat' = Hospital Chat
+  // 'user' = Patient/Donor/Chat Portal | 'hospital' = Hospital Dashboard | 'hospital-chat' = Hospital Chat | 'trust' = Trust, Rewards & Notifications
   const [portalView, setPortalView] = useState("user");
 
   // Hospital module state
@@ -371,6 +372,13 @@ export default function App() {
           >
             Live Chat
           </button>
+          <button
+            type="button"
+            className={`bb-sw-btn ${portalView === "trust" ? "on" : ""}`}
+            onClick={() => setPortalView("trust")}
+          >
+            Trust &amp; Rewards
+          </button>
         </div>
       </div>
 
@@ -464,6 +472,12 @@ export default function App() {
             }
             onSignOut={signOut}
           />
+        )}
+
+        {portalView === "trust" && (
+          <div className="bb-scroll-view">
+            <TrustRewardsHub />
+          </div>
         )}
       </div>
     </div>
